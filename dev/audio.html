@@ -1,0 +1,32 @@
+<!doctype html><meta charset="utf-8"><link rel="icon" href="data:,"><title>Audio bench</title>
+<style>body{margin:0;padding:14px 18px;background:#14181b;color:#cdd4d6;font:13px/1.45 system-ui}h3{margin:14px 0 5px;font-weight:600;font-size:13px;color:#8fa0a5}button{background:#232a2e;color:#dde4e6;border:1px solid #38434a;border-radius:3px;padding:4px 9px;margin:2px;cursor:pointer}button:hover{background:#2f393f}label{display:inline-block;margin-right:16px}input[type=range]{vertical-align:middle}pre{font:11px/1.4 ui-monospace,Consolas,monospace;white-space:pre-wrap}canvas{margin:3px;background:#000}#out{line-height:0}</style>
+<div id="ui"></div><div id="out"></div><pre id="log"></pre>
+<script type="module">
+import { createAudio } from '../src/audio/index.js';
+import * as T from './audio-tests.js';
+const ui = document.getElementById('ui'), out = document.getElementById('out'), log = document.getElementById('log'), audio = createAudio(); window.audio = audio; window.T = T;
+const row = (t) => { const h = document.createElement('h3'); h.textContent = t; const d = document.createElement('div'); ui.append(h, d); return d; };
+const btn = (d, t, f) => { const b = document.createElement('button'); b.textContent = t; b.onclick = async () => { await audio.unlock(); f(); }; d.append(b); };
+const st = { speed: 0, grounded: true, mat: 'limestone', air: 0, rolling: true, pull: 0, wake: 0, urgency: 0, pan: 0 };
+let d = row('World'); for (const w of ['estuary', 'canyon', 'storm']) btn(d, w, () => audio.setWorld(w, .5));
+d = row('Music'); for (const c of ['title', 'estuary', 'canyon', 'storm', 'cutscene', 'clear', 'fail', 'gameover', 'trackclear', 'credits', 'none']) btn(d, c, () => audio.music(c));
+d = row('Rolling surface'); for (const m of 'limestone slate timber brass iron rope sandstone terracotta copper sand basalt ice steel marble glass gate'.split(' ')) btn(d, m, () => { st.mat = m; });
+d = row('Ball and wind'); for (const [k, max] of [['speed', 22], ['pull', 1], ['wake', 1], ['urgency', 1]]) { const l = document.createElement('label'); l.innerHTML = `${k} <input type=range min=0 max=${max} step=.01 value=0>`; l.firstElementChild.oninput = (e) => { audio.unlock(); st[k] = +e.target.value; }; d.append(l); }
+btn(d, 'in the air / on the ground', () => { st.grounded = !st.grounded; });
+d = row('Impacts (speed 3, 8, 18)'); for (const m of ['limestone', 'timber', 'iron', 'brass', 'ice', 'sand', 'rope']) for (const s of [3, 8, 18]) btn(d, `${m} ${s}`, () => audio.event({ type: 'impact', speed: s, mat: m }));
+d = row('Events'); for (const e of ['ready', 'go', 'bumper', 'hammer', 'button', 'crumble', 'creak', 'fall', 'timeout', 'shatter', 'goal', 'greatbell']) btn(d, e, () => audio.event(e));
+btn(d, 'gale goal', () => audio.event({ type: 'goal', gale: true })); btn(d, 'feather', () => audio.event({ type: 'feather', worth: 1 })); btn(d, 'feather bunch', () => audio.event({ type: 'feather', worth: 10 }));
+btn(d, 'ten ticks', () => { let n = 10; const i = setInterval(() => { audio.event({ type: 'tick', left: n }); if (--n < 1) clearInterval(i); }, 1000); });
+d = row('Bird'); for (const s of ['kingfisher', 'robin', 'goldfinch']) btn(d, s, () => { audio.setSpecies(s); audio.event('bird'); });
+d = row('Interface'); for (const u of ['move', 'ok', 'back', 'no', 'page']) btn(d, u, () => audio.ui(u));
+d = row('Mixer'); for (const k of [0, .5, 1]) btn(d, `duck ${k}`, () => audio.duck(k)); btn(d, 'pause', () => audio.pause(true)); btn(d, 'resume', () => audio.pause(false));
+for (const k of ['master', 'music', 'sfx']) { const l = document.createElement('label'); l.innerHTML = `${k} <input type=range min=0 max=1 step=.01 value=.8>`; l.firstElementChild.oninput = (e) => audio.setVolumes({ [k]: +e.target.value }); d.append(l); }
+d = row('Measure'); btn(d, 'all sounds', async () => { log.textContent = table(await T.runCases()); }); btn(d, 'bank', () => { log.textContent = table(T.checkBank()); }); btn(d, 'one minute of play', async () => { const s = await T.session(); log.textContent = JSON.stringify({ ...T.measure(s.ch), ...s.log }); });
+let last = performance.now(); (function loop(n) { audio.update((n - last) / 1000, st); last = n; requestAnimationFrame(loop); })(last);
+const table = (rows) => { const k = Object.keys(rows[0]); return [k, ...rows.map((r) => k.map((c) => r[c]))].map((r) => r.map((c, i) => String(c).padEnd(i ? 10 : 26)).join(' ')).join('\n'); };
+window.cases = async (f) => table(await T.runCases(f)); window.bankTable = () => { const t = T.checkBank(); return table([t[0], ...t].filter((r) => r.bad || r.ms > 30)) + `\nbaked ${t.length}, total ${Math.round(t.reduce((a, r) => a + r.ms, 0))} ms, ${(T.bank.bytes() / 1048576).toFixed(1)} MB`; };
+window.clearShots = () => { ui.style.display = 'none'; out.textContent = ''; };
+window.spec = (ch, title, w = 380, h = 200) => { const c = document.createElement('canvas'); c.width = w; c.height = h; out.append(c); T.draw(c, ch, title); };
+window.specCases = async (re, w, h) => { clearShots(); const x = new RegExp(re); for (const [name, sec, fire, step] of T.CASES) if (x.test(name)) spec((await T.render(sec, fire, step)).ch[0], name, w, h); };
+window.READY = true;
+</script>

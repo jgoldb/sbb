@@ -1,0 +1,5 @@
+<!doctype html><style>body{margin:0;background:#111;display:grid;grid-template-columns:repeat(var(--c),1fr);gap:4px}img{width:100%;display:block}</style><body><script>
+// Contact sheet of shots: ?i=mat-slate-game,mat-slate-close&c=2
+const p = new URLSearchParams(location.search); document.documentElement.style.setProperty('--c', p.get('c') || 2);
+Promise.all(p.get('i').split(',').map((n) => new Promise((r) => { const i = new Image(); i.onload = i.onerror = r; i.src = `/shots/${n}.jpg?${Math.random()}`; document.body.append(i); }))).then(() => { window.READY = true; });
+</script>

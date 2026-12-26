@@ -1,0 +1,39 @@
+<!doctype html><meta charset="utf-8"><title>estuary</title><body style="margin:0;background:#000;overflow:hidden"><canvas id="c" style="width:100vw;height:100vh;display:block"></canvas><script type="module">
+// The estuary through the game's own post chain: ?mood &quality &cam=<preset> &wake &empty=1 (no slabs)
+// window: cam(name), look(px,py,pz, tx,ty,tz, fov), setMood(m), wake(k), cost(), at(t)
+import * as THREE from 'three';
+import { createPipeline } from '../src/render/pipeline.js';
+import { create } from '../src/render/world/estuary.js';
+const q = new URLSearchParams(location.search), num = (k, d) => (q.has(k) ? +q.get(k) : d), quality = q.get('quality') ?? 'high';
+const p = createPipeline(document.getElementById('c'), { quality }); p.dynamicResolution = false; p.resize(innerWidth, innerHeight, 1);
+const s = new THREE.Scene(), c = new THREE.PerspectiveCamera(58, innerWidth / innerHeight, 0.12, 9000), focus = new THREE.Vector3();
+const t0 = performance.now(), w = await create(p.renderer, s, { quality, mood: num('mood', 0) }); console.info(performance.now() - t0);
+// stand-ins for a stage: to judge light, shadow and how well slabs read
+const stand = new THREE.Group(), grey = new THREE.MeshStandardMaterial({ color: 0x8c8880, roughness: 0.9 }), dark = new THREE.MeshStandardMaterial({ color: 0x55504a, roughness: 0.9 });
+const slab = (x, y, z, a, b, d, r = 0, m = grey) => { const g = new THREE.Mesh(new THREE.BoxGeometry(a, b, d), m); g.position.set(x, y - b / 2, z); g.rotation.y = r; g.castShadow = g.receiveShadow = true; stand.add(g); };
+slab(0, 0, -2, 7, 1, 11); slab(0.5, 0, -13, 3.4, 0.4, 8, 0.05, dark); slab(1, 0.5, -22, 7, 1, 7); slab(6, 1.5, -34, 4, 0.8, 14, -0.5); slab(16, 3, -50, 9, 1, 9); slab(20, 5, -72, 4, 0.8, 30, 0.1); slab(20, 7, -96, 9, 1, 9); slab(2.6, 2.6, -21, 0.4, 2.1, 0.4); slab(-1, 2.6, -21, 0.4, 2.1, 0.4);
+const ball = new THREE.Mesh(new THREE.SphereGeometry(0.5, 48, 32), new THREE.MeshPhysicalMaterial({ color: 0x9fb8b0, roughness: 0.05, metalness: 1 })); ball.position.set(0, 0.5, 0); ball.castShadow = true; stand.add(ball); if (!q.has('empty')) s.add(stand);
+const view = { game: [0, 3, 6, 0, 0.6, -6], vista: [-9, 5, 13, 30, -12, -200, 38], vista2: [-3, 6.5, 9, 52, -10, -200, 38], water: [4, 9, 14, 14, -70, -70, 44], title: [-6, 8, 14, 10, 20, -200, 40],
+  light: [0, 5, 0, 88, -14, -342, 14], stacks: [0, 5, 0, -150, -25, -208, 30], stack: [0, 5, 0, -150, -20, -208, 14], arch: [0, 5, 0, 318, -30, -100, 24], east: [0, 5, 0, 200, -8, 0], se: [0, 5, 0, 200, -10, 160], south: [0, 5, 0, 40, -10, 200], sw: [0, 5, 0, -200, -14, 150], west: [0, 5, 0, -200, -14, -10], nw: [0, 5, 0, -200, -10, -120], ne: [0, 5, 0, 150, -8, -150], wave: [0, 5, 0, -206, -45, -96, 18], sand: [0, 5, 0, -400, -70, 130, 26], down: [0, 5, 0, -40, -70, -60] };
+window.look = (a, b, d, e, f, g, fov = 58) => { c.position.set(a, b, d); c.lookAt(e, f, g); c.fov = fov; c.updateProjectionMatrix(); c.updateMatrixWorld(); };
+window.cam = (n) => look(...view[n]); cam(q.get('cam') ?? 'game');
+let t = num('t', 20), k = num('wake', 0), run = true; w.wake(k);
+const frame = (dt) => { t += dt; Object.assign(p.params, { exposure: w.grade.exposure, contrast: w.grade.contrast, saturation: w.grade.saturation, tint: w.grade.tint, bloom: w.grade.bloom, vignette: w.grade.vignette }); w.update(dt, t, c, focus); p.render(s, c, dt || 1 / 60); };
+window.at = (x) => { t = x; frame(0); }; window.hold = (x) => { run = false; t = x; for (let i = 0; i < 6; i++) frame(0); }; window.wake = (x) => { k = x; w.wake(x); }; window.setMood = (m) => w.setMood(m);
+/** GPU ms of the whole world alone: mirror, sea, rock and sky into the pipeline's kind of target, without post. */
+window.cost = async (n = 40) => {
+  run = false; stand.visible = false; const r = p.renderer, gl = r.getContext(), ext = gl.getExtension('EXT_disjoint_timer_query_webgl2'), W = innerWidth, H = innerHeight;
+  const rt = new THREE.WebGLRenderTarget(W, H, { type: THREE.HalfFloatType, samples: quality === 'low' ? 0 : 4 }), out = {};
+  for (const mode of ['mirror', 'all', 'none']) {
+    const a = []; for (let i = 0; i < n; i++) {
+      const Qy = gl.createQuery(); gl.beginQuery(ext.TIME_ELAPSED_EXT, Qy); r.info.reset();
+      if (mode !== 'none') w.update(1 / 60, t += 1 / 60, c, focus); if (mode !== 'mirror') { w.root.visible = mode === 'all'; r.setRenderTarget(rt); r.setClearColor(0, 1); r.autoClear = true; r.render(s, c); r.setRenderTarget(null); w.root.visible = true; }
+      out.calls = mode === 'all' ? r.info.render.calls : out.calls; out.tris = mode === 'all' ? r.info.render.triangles : out.tris; gl.endQuery(ext.TIME_ELAPSED_EXT);
+      while (!gl.getQueryParameter(Qy, gl.QUERY_RESULT_AVAILABLE)) await new Promise((ok) => setTimeout(ok, 1)); a.push(gl.getQueryParameter(Qy, gl.QUERY_RESULT) / 1e6); gl.deleteQuery(Qy);
+    } a.sort((x, y) => x - y); out[mode] = +a[n >> 1].toFixed(2);
+  }
+  rt.dispose(); stand.visible = true; run = true; return JSON.stringify({ size: `${W}x${H}`, ...out, timing: w.timing });
+};
+Object.assign(window, { world: w, THREE, scene: s, camera: c, pipe: p, stand });
+let f = 0; (function loop() { if (run) { frame(1 / 60); if (++f > 12) window.READY = true; } requestAnimationFrame(loop); })();
+</script>

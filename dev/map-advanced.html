@@ -1,0 +1,67 @@
+<!doctype html>
+<!-- Level design view: any stage in plain shading. ?id=swallow-holes[&t=2.5][&view=start|wide|top|ride|sheet][&s=40 metres along the route]
+     Helpers for tools/shot.mjs: show(id, opts), stages. -->
+<meta charset="utf-8"><style>body{margin:0;overflow:hidden;background:#222}#n{position:fixed;left:10px;top:8px;font:13px system-ui;color:#fff;text-shadow:0 1px 2px #000}</style>
+<div id="n"></div>
+<script type="module">
+import * as THREE from 'three';
+import { compileStage, Sim, S, PLAY } from '/src/sim/stage.js';
+import { Route } from '/tools/solver.mjs';
+const q = new URLSearchParams(location.search);
+const list = Object.values((await import('/src/stages/index.js')).STAGES).flat();
+const COLOR = { sandstone: 0xc98a5c, terracotta: 0xa8492f, copper: 0x5f9a85, timber: 0x8d7355, iron: 0x3a3c42, sand: 0xe6cf9a, brass: 0xc9a13a, rope: 0xb9a57e, gate: 0xe0c060 };
+const r = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+r.setSize(innerWidth, innerHeight); r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFShadowMap; r.setScissorTest(true); document.body.append(r.domElement);
+let scene, stage, sim, groups, sun;
+
+// One-metre checks, so sizes and slopes can be judged by eye.
+const cv = document.createElement('canvas'); cv.width = cv.height = 64; { const g = cv.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, 64, 64); g.fillStyle = '#dcdcdc'; g.fillRect(0, 0, 32, 32); g.fillRect(32, 32, 32, 32); }
+const tex = new THREE.CanvasTexture(cv); tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.repeat.set(0.5, 0.5); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8;
+const mats = {};
+const mat = (d) => { const k = d.button ? 'button' : d.mat; return mats[k] ??= new THREE.MeshStandardMaterial({ color: d.button ? 0x30a0ff : COLOR[k] ?? 0xff00ff, roughness: 0.9, map: tex }); };
+
+function load(id) {
+  const def = list.find((s) => s.id === id); stage = compileStage(def); sim = new Sim(stage);
+  scene = new THREE.Scene(); scene.background = new THREE.Color(0xd9b48f); scene.add(new THREE.HemisphereLight(0xffe8d0, 0x6b4a3a, 1.7));
+  sun = new THREE.DirectionalLight(0xfff0dc, 3); sun.castShadow = true; sun.shadow.mapSize.set(4096, 4096); const c = sun.shadow.camera; c.left = c.bottom = -90; c.right = c.top = 90; c.far = 300; sun.shadow.normalBias = 0.1; sun.position.set(70, 120, 60); scene.add(sun);
+  groups = stage.bodies.map((B) => {
+    const g = new THREE.Group(); g.matrixAutoUpdate = false; scene.add(g);
+    for (const p of B.parts) {
+      const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(p.mesh.pos, 3)); geo.setAttribute('normal', new THREE.Float32BufferAttribute(p.mesh.nor, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(p.mesh.uv, 2)); geo.setIndex(p.mesh.idx);
+      const m = new THREE.Mesh(geo, mat(p.def)); m.matrixAutoUpdate = false; m.matrix.copy(p.matrix); m.castShadow = m.receiveShadow = true; g.add(m);
+    }
+    return g;
+  });
+  for (const f of stage.feathers) { const m = new THREE.Mesh(new THREE.OctahedronGeometry(f.worth > 1 ? 0.45 : 0.2), new THREE.MeshBasicMaterial({ color: f.worth > 1 ? 0xffffff : 0x1766ff })); m.position.set(...f.p); groups[f.body.index].add(m); }
+  for (const g of stage.goals) { const m = new THREE.Mesh(new THREE.PlaneGeometry(3, 2.9), new THREE.MeshBasicMaterial({ color: g.type === 'gale' ? 0x20c0a0 : 0xffd040, transparent: true, opacity: 0.45, side: 2 })); m.matrixAutoUpdate = false; m.matrix.copy(g.matrix).multiply(new THREE.Matrix4().makeTranslation(0, 1.45, 0)); groups[g.body.index].add(m); }
+  if (q.has('line')) scene.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([stage.start.pos, ...def.route].map((p) => new THREE.Vector3(...p))), new THREE.LineBasicMaterial({ color: 0xff00c0 })));
+  document.getElementById('n').textContent = `${id} ${def.name}`;
+  return def;
+}
+function pose(t) { sim.s[S.t] = t; stage.bodies.forEach((B, i) => { const M = sim.bodyMatrix(B, t, sim.M[i]); groups[i].matrix.set(M[0], M[1], M[2], M[3], M[4], M[5], M[6], M[7], M[8], M[9], M[10], M[11], 0, 0, 0, 1); }); }
+
+const ball = new THREE.Mesh(new THREE.SphereGeometry(0.5, 24, 16), new THREE.MeshStandardMaterial({ color: 0x1e6fd0, roughness: 0.2 }));
+function draw(view, def, s, [x, y, w, h]) {
+  const cam = new THREE.PerspectiveCamera(58, w / h, 0.1, 600), b = stage.bounds, C = new THREE.Vector3((b[0] + b[3]) / 2, (b[1] + b[4]) / 2, (b[2] + b[5]) / 2);
+  const rt = new Route([stage.start.pos, ...def.route]);
+  const chase = (p, yaw) => { ball.position.copy(p); scene.add(ball); const fx = -Math.sin(yaw), fz = -Math.cos(yaw); cam.position.set(p.x - fx * 4.7, p.y + 1.85, p.z - fz * 4.7); cam.lookAt(p.x + fx * 2.2, p.y + 0.62, p.z + fz * 2.2); };
+  if (view === 'start') chase(new THREE.Vector3(...stage.start.pos), stage.start.yaw * Math.PI / 180);
+  else if (view === 'ride') {
+    const at = (d) => { let i = 1; d = Math.max(0, Math.min(rt.len - 0.01, d)); while (rt.c[i] < d) i++; const k = (d - rt.c[i - 1]) / (rt.c[i] - rt.c[i - 1] || 1); return new THREE.Vector3(...rt.p[i - 1]).lerp(new THREE.Vector3(...rt.p[i]), k); };
+    const p = at(s), a = at(s - 1), e = at(s + 2.5); chase(p, Math.atan2(a.x - e.x, a.z - e.z));
+  } else if (view === 'top') { const H = Math.max(b[5] - b[2], (b[3] - b[0]) * h / w) * 0.5 / Math.tan(0.35) * 1.05; cam.fov = 0.7 * 180 / Math.PI; cam.position.set(C.x, b[4] * 0.3 + H, C.z + 0.01); cam.lookAt(C.x, 0, C.z); scene.remove(ball); }
+  else { const R = Math.max(16, Math.hypot(b[3] - b[0], b[5] - b[2]) * 0.62), a = stage.start.yaw * Math.PI / 180 + Number(q.get('a') ?? 0.7); cam.fov = 46; cam.position.set(C.x + Math.sin(a) * R, C.y + R * 0.42, C.z + Math.cos(a) * R); cam.lookAt(C); scene.remove(ball); }
+  cam.updateProjectionMatrix(); r.setViewport(x, y, w, h); r.setScissor(x, y, w, h); r.render(scene, cam);
+}
+window.stages = list.map((s) => s.id);
+window.show = (id, { t = 0, view = 'sheet', s = null } = {}) => {
+  const def = load(id), W = innerWidth, H = innerHeight, len = new Route([stage.start.pos, ...def.route]).len; pose(t);
+  if (view !== 'sheet') return draw(view, def, s ?? 0, [0, 0, W, H]);
+  // Contact sheet: wide shot, plan, the start as the player sees it, and three places along the way.
+  const w = W / 3, h = H / 3;
+  draw('wide', def, 0, [0, h, W * 0.56, H - h]); draw('top', def, 0, [W * 0.56, h, W * 0.44, H - h]);
+  draw('start', def, 0, [0, 0, w, h]); draw('ride', def, s ?? len * 0.4, [w, 0, w, h]); draw('ride', def, (s ?? len * 0.4) + len * 0.35, [2 * w, 0, w, h]);
+};
+show(q.get('id') ?? 'dry-harbor', { t: Number(q.get('t') ?? 0), view: q.get('view') ?? 'sheet', s: q.has('s') ? Number(q.get('s')) : null });
+window.READY = true;
+</script>

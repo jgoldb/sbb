@@ -1,0 +1,59 @@
+<!doctype html><title>Expert stages, plain view</title><body style="margin:0;background:#222;overflow:hidden"><script type="module">
+// Plain shaded look at one stage: dev/map-expert.html?id=cloudline[&t=3]
+// Four panes: start camera, wide shot, from above, and behind the ball at route distance `d`.
+// Helpers: show({t, d, wide:[az, el, dist], only:'start|wide|top|along'}), play() runs the clock.
+import * as THREE from 'three';
+import { compileStage, Sim } from '/src/sim/stage.js';
+const q = new URLSearchParams(location.search);
+const list = (await import('/src/stages/index.js')).STAGES.expert, def = list.find((s) => s.id === (q.get('id') ?? list[0].id));
+const stage = compileStage(def), sim = new Sim(stage);
+const COL = { basalt: 0x4a4d52, ice: 0x9fd0e6, steel: 0x9aa3ab, marble: 0xe9e5dc, iron: 0x2f3236, timber: 0x8a6a48, brass: 0xb08d4a, gate: 0xd8a030 };
+const r = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+r.setSize(innerWidth, innerHeight); r.shadowMap.enabled = true; r.setScissorTest(true); document.body.append(r.domElement);
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x232a35);
+const b = stage.bounds, mid = new THREE.Vector3((b[0] + b[3]) / 2, (b[1] + b[4]) / 2, (b[2] + b[5]) / 2), rad = Math.hypot(b[3] - b[0], b[4] - b[1], b[5] - b[2]) / 2;
+scene.add(new THREE.HemisphereLight(0xbfd4ee, 0x3a3430, 1.4));
+const sun = new THREE.DirectionalLight(0xfff0dc, 2.6); sun.position.copy(mid).add(new THREE.Vector3(0.45, 1, 0.35).multiplyScalar(rad * 1.6)); sun.target.position.copy(mid);
+Object.assign(sun.shadow.camera, { left: -rad, right: rad, top: rad, bottom: -rad, near: 1, far: rad * 4 }); sun.shadow.mapSize.set(4096, 4096); sun.shadow.normalBias = 0.05; sun.castShadow = true; scene.add(sun, sun.target);
+let tris = 0;
+const nodes = stage.bodies.map((B) => {
+  const g = new THREE.Group(); g.matrixAutoUpdate = false; scene.add(g);
+  for (const p of B.parts) {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(p.mesh.pos, 3)); geo.setAttribute('normal', new THREE.Float32BufferAttribute(p.mesh.nor, 3)); geo.setIndex(p.mesh.idx);
+    const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: p.def.bounce ? 0xc0562f : COL[p.def.mat] ?? 0xff00ff, roughness: 0.75, emissive: B.crumble ? 0x401008 : 0 }));
+    m.applyMatrix4(p.matrix); m.castShadow = m.receiveShadow = true; g.add(m); if (!p.hidden) tris += p.mesh.idx.length / 3;
+  }
+  return g;
+});
+for (const f of stage.feathers) { const m = new THREE.Mesh(new THREE.SphereGeometry(f.worth > 1 ? 0.4 : 0.17, 8, 6), new THREE.MeshBasicMaterial({ color: f.worth > 1 ? 0xff7a20 : 0xffffff })); m.position.set(...f.p); nodes[f.body.index].add(m); }
+for (const z of stage.zones) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(...z.size), new THREE.MeshBasicMaterial({ color: 0x66bbff, transparent: true, opacity: 0.13, depthWrite: false }));
+  m.position.set(...z.pos); m.rotation.y = (z.yaw ?? 0) * Math.PI / 180; scene.add(m);
+  const f = new THREE.Vector3(...z.force); scene.add(new THREE.ArrowHelper(f.clone().normalize(), m.position, Math.min(4, f.length() / 6), 0x66bbff));
+}
+const rt = [stage.start.pos, ...def.route].map((p) => new THREE.Vector3(...p));
+if (q.has('route')) scene.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(rt), new THREE.LineBasicMaterial({ color: 0xff3050 })));
+const ball = new THREE.Mesh(new THREE.SphereGeometry(0.5, 24, 16), new THREE.MeshStandardMaterial({ color: 0x2f8f7f, roughness: 0.2 })); ball.castShadow = true; scene.add(ball);
+const cam = new THREE.PerspectiveCamera(60, 1, 0.1, 900);
+function along(d) { let left = d; for (let i = 1; i < rt.length; i++) { const l = rt[i].distanceTo(rt[i - 1]); if (left <= l) return { p: rt[i - 1].clone().lerp(rt[i], left / l), dir: rt[i].clone().sub(rt[i - 1]).setY(0).normalize() }; left -= l; } return { p: rt.at(-1).clone(), dir: rt.at(-1).clone().sub(rt.at(-2)).setY(0).normalize() }; }
+const behind = (p, dir) => { ball.position.copy(p); cam.fov = 60; cam.position.copy(p).addScaledVector(dir, -4.6).add(new THREE.Vector3(0, 2.1, 0)); cam.lookAt(p.clone().addScaledVector(dir, 5).add(new THREE.Vector3(0, 0.4, 0))); };
+const st = { t: Number(q.get('t') ?? 0), d: Number(q.get('d') ?? 40), wide: [35, 28, 1.75], only: null };
+function pane(name, x, y, w, h) {
+  if (name === 'start') { const y0 = stage.start.yaw * Math.PI / 180; behind(new THREE.Vector3(...stage.start.pos), new THREE.Vector3(-Math.sin(y0), 0, -Math.cos(y0))); }
+  if (name === 'along') { const a = along(st.d); behind(a.p, a.dir); }
+  if (name === 'wide') { const [az, el, k] = st.wide, A = az * Math.PI / 180, E = el * Math.PI / 180; cam.fov = 40; cam.position.copy(mid).add(new THREE.Vector3(Math.sin(A) * Math.cos(E), Math.sin(E), Math.cos(A) * Math.cos(E)).multiplyScalar(rad * k)); cam.lookAt(mid); }
+  if (name === 'top') { cam.fov = 30; cam.up.set(0, 0, -1); const s = Math.max((b[5] - b[2]) / 2 + 3, ((b[3] - b[0]) / 2 + 3) / (w / h)); cam.position.set(mid.x, b[4] + s / Math.tan(15 * Math.PI / 180), mid.z); cam.lookAt(mid.x, 0, mid.z); }
+  cam.aspect = w / h; cam.updateProjectionMatrix(); r.setViewport(x, y, w, h); r.setScissor(x, y, w, h); r.render(scene, cam); cam.up.set(0, 1, 0);
+}
+function draw() {
+  sim.pose(st.t); nodes.forEach((g, i) => { const m = sim.M[i]; if (stage.bodies[i].moving) g.matrix.set(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9], m[10], m[11], 0, 0, 0, 1); g.matrixWorldNeedsUpdate = true; });
+  const W = innerWidth, H = innerHeight;
+  if (st.only) return pane(st.only, 0, 0, W, H);
+  pane('start', 0, H / 2, W / 2, H / 2); pane('along', W / 2, H / 2, W / 2, H / 2); pane('wide', 0, 0, W / 2, H / 2); pane('top', W / 2, 0, W / 2, H / 2);
+}
+window.show = (o) => { Object.assign(st, o); draw(); return undefined; };
+window.play = () => { let last = performance.now(); const f = (n) => { st.t += (n - last) / 1000; last = n; draw(); requestAnimationFrame(f); }; requestAnimationFrame(f); };
+window.info = () => ({ id: def.id, tris, feathers: stage.feathers.reduce((s, f) => s + f.worth, 0), bounds: b.map((v) => +v.toFixed(1)), route: +rt.reduce((s, p, i) => s + (i ? p.distanceTo(rt[i - 1]) : 0), 0).toFixed(0) });
+draw(); window.READY = true;
+</script>

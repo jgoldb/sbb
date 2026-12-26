@@ -1,0 +1,33 @@
+<!doctype html><meta charset="utf-8"><title>sky</title><body style="margin:0;background:#000;overflow:hidden"><script type="module">
+// ?preset=estuary|canyon|storm &mood=0..1 &yaw &pitch &fov &quality &balls=1 &ground=1
+import * as THREE from 'three';
+import { createSkyRig, patchAerial } from '../src/render/world/sky.js';
+const q = new URLSearchParams(location.search), num = (k, d) => (q.has(k) ? +q.get(k) : d);
+const r = new THREE.WebGLRenderer({ antialias: true }); r.setSize(innerWidth, innerHeight); document.body.append(r.domElement);
+r.toneMapping = { agx: THREE.AgXToneMapping, aces: THREE.ACESFilmicToneMapping, neutral: THREE.NeutralToneMapping }[q.get('tm') ?? 'aces']; r.shadowMap.enabled = true;
+const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(num('fov', 55), innerWidth / innerHeight, 0.1, 4000);
+window.look = (yaw, pitch, fov = cam.fov) => { cam.rotation.set(pitch * Math.PI / 180, yaw * Math.PI / 180, 0, 'YXZ'); cam.fov = fov; cam.updateProjectionMatrix(); draw(); };
+const rig = await createSkyRig(r, scene, q.get('preset') ?? 'estuary', { quality: q.get('quality') ?? 'high', mood: num('mood', 0) });
+if (num('balls', 0)) {
+  const g = new THREE.SphereGeometry(0.5, 64, 32), add = (x, m) => { const b = new THREE.Mesh(g, m); b.position.set(x, -0.6, -4); b.castShadow = b.receiveShadow = true; scene.add(b); };
+  add(-1.8, new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 1, roughness: 0 })); add(-0.6, new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 1, roughness: 0.35 }));
+  add(0.6, new THREE.MeshStandardMaterial({ color: 0xcccccc, roughness: 0.9 })); add(1.8, new THREE.MeshStandardMaterial({ color: 0x2e2e2e, roughness: 0.5 }));
+  const f = new THREE.Mesh(new THREE.BoxGeometry(6, 0.3, 4), new THREE.MeshStandardMaterial({ color: 0x8a8378, roughness: 0.9 })); f.position.set(0, -1.25, -4); f.receiveShadow = f.castShadow = true; scene.add(f);
+}
+if (num('ridges', 0)) for (let i = 0; i < 40; i++) { const d = 300 + i * i * 9, a = i * 2.4, h = 30 + d * 0.06; const m = new THREE.Mesh(new THREE.ConeGeometry(h * 1.6, h, 7), patchAerial(new THREE.MeshStandardMaterial({ color: 0x6b4a38, roughness: 1 }), rig.uniforms)); m.position.set(Math.sin(a) * d, h / 2 - 71, -Math.cos(a) * d); scene.add(m); }
+if (num('ground', 0)) { const m = new THREE.Mesh(new THREE.CircleGeometry(30000, 128), patchAerial(new THREE.MeshStandardMaterial({ color: 0x223038, roughness: 0.08, metalness: 0 }), rig.uniforms)); m.rotation.x = -Math.PI / 2; m.position.y = -70; scene.add(m); cam.far = 40000; }
+const focus = new THREE.Vector3(0, -1, -4); rig.update(focus);
+function draw() { r.render(scene, cam); }
+window.rig = rig; window.setMood = async (m) => { const t = performance.now(), gaps = []; let last = t, on = true; const tick = () => { const n = performance.now(); gaps.push(n - last); last = n; if (on) requestAnimationFrame(tick); }; requestAnimationFrame(tick); await rig.setMood(m); on = false; draw(); gaps.sort((a, b) => b - a); return { ms: performance.now() - t, frames: gaps.length, worstFrameGaps: gaps.slice(0, 5).map(Math.round), mem: r.info.memory, ...report() }; }; window.renderer = r;
+window.report = () => ({ ...rig.sky.stats, kind: rig.sky.keyKind, exp: rig.sky.exposure, sun: rig.sky.sunColor.toArray().map((v) => +v.toFixed(3)), sky: rig.sky.skyColor.toArray().map((v) => +v.toFixed(3)), dir: rig.sky.sunDir.toArray().map((v) => +v.toFixed(2)) });
+// GPU cost of drawing the background alone
+window.cost = async () => {
+  const gl = r.getContext(), x = gl.getExtension('EXT_disjoint_timer_query_webgl2'); if (!x) return 'no timer'; const out = [];
+  for (let i = 0; i < 12; i++) { const k = gl.createQuery(); gl.beginQuery(x.TIME_ELAPSED_EXT, k); draw(); gl.endQuery(x.TIME_ELAPSED_EXT); while (!gl.getQueryParameter(k, gl.QUERY_RESULT_AVAILABLE)) await new Promise((o) => setTimeout(o, 2)); out.push(gl.getQueryParameter(k, gl.QUERY_RESULT) / 1e6); }
+  return out.sort((a, b) => a - b)[6].toFixed(3) + ' ms';
+};
+look(num('yaw', 0), num('pitch', 12));
+window.READY = true;
+addEventListener('pointermove', (e) => { if (e.buttons) look(cam.rotation.y * 180 / Math.PI + e.movementX * 0.1, cam.rotation.x * 180 / Math.PI + e.movementY * 0.1); });
+addEventListener('wheel', (e) => look(cam.rotation.y * 180 / Math.PI, cam.rotation.x * 180 / Math.PI, Math.min(90, Math.max(5, cam.fov * (1 + e.deltaY * 0.001)))));
+</script>

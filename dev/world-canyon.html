@@ -1,0 +1,49 @@
+<!doctype html><meta charset="utf-8"><title>canyon</title>
+<body style="margin:0;background:#000;overflow:hidden"><canvas id="c" style="width:100vw;height:100vh;display:block"></canvas>
+<script type="module">
+// The canyon world through the game's own post chain.
+//   ?mood= &quality= &view=game|sun|right|back|left|down|wide|top &yaw= &pitch= &fov= &x= &y= &z= &slabs=0
+// Helpers for --eval: view(name), look(yaw, pitch, fov, x, y, z), setMood(m), wake(k), cost(), info()
+import * as THREE from 'three';
+import { createPipeline } from '../src/render/pipeline.js';
+import { create } from '../src/render/world/canyon.js';
+const q = new URLSearchParams(location.search), num = (k, d) => (q.has(k) ? +q.get(k) : d);
+const quality = q.get('quality') ?? 'high';
+const p = createPipeline(document.getElementById('c'), { quality }); p.resize(innerWidth, innerHeight, 1); p.dynamicResolution = false;
+const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(55, innerWidth / innerHeight, 0.1, 12000);
+const VIEWS = { // yaw (left positive, like the game), pitch, fov, x, y, z
+  game: [0, -12, 55, 0, 3, 6], sun: [62, -4, 55, 0, 4, 6], right: [-62, -6, 55, 0, 4, 0], fins: [-118, -8, 55, 0, 6, 0], back: [180, -10, 55, 0, 4, -6], left: [112, -6, 55, 0, 4, 0],
+  down: [0, -50, 55, 0, 6, 6], downback: [180, -45, 55, 0, 6, 0], wide: [0, -4, 80, 0, 10, 60], high: [-20, -18, 55, 0, 60, 60], pump: [24, -5, 14, 0, 4, 0], long: [-62, 0, 16, 0, 4, 0], longf: [-14, 1, 16, 0, 4, 0], top: [0, -89, 60, 0, 2600, 0], finz: [-118, 4, 14, 0, 6, 0], devil: [4, 4, 16, 0, 4, 0], road: [-108, -8, 22, 0, 6, 0], tower: [132.5, 7, 9, 0, 4, 0], topback: [0, -89, 60, 60, 520, 330],
+};
+window.look = (yaw, pitch, fov = 55, x = 0, y = 4, z = 0) => { cam.position.set(x, y, z); cam.rotation.set(pitch * Math.PI / 180, yaw * Math.PI / 180, 0, 'YXZ'); cam.fov = fov; cam.updateProjectionMatrix(); };
+window.view = (n) => look(...VIEWS[n]);
+view(q.get('view') ?? 'game');
+if (q.has('yaw') || q.has('pitch')) look(num('yaw', 0), num('pitch', -5), num('fov', 55), num('x', 0), num('y', 4), num('z', 0));
+const t0 = performance.now();
+const world = window.world = await create(p.renderer, scene, { quality, mood: num('mood', 0), onProgress: (k) => { window.progress = k; } });
+window.pipe = p; window.loadMs = performance.now() - t0;
+Object.assign(p.params, world.grade);
+const slabs = new THREE.Group();
+if (num('slabs', 1)) { // stand-ins for the course: judge composition and light on them
+  const mat = new THREE.MeshStandardMaterial({ color: 0x9a8c7c, roughness: 0.85 }), glass = new THREE.MeshStandardMaterial({ color: 0xb8c4b8, roughness: 0.12, metalness: 0.9 });
+  const box = (w, h, d, x, y, z, r = 0) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); m.position.set(x, y - h / 2, z); m.rotation.y = r; m.castShadow = m.receiveShadow = true; slabs.add(m); };
+  box(7, 1, 12, 0, 0, 0); box(4, 0.8, 16, 1, 0.6, -16); box(8, 1, 8, 4, 1, -31); box(0.4, 2.6, 0.4, 6.5, 3.6, -33); box(0.4, 2.6, 0.4, 2.5, 3.6, -33); box(4, 0.8, 22, -2, 2.5, -52, 0.3); box(9, 1.4, 9, -8, 3.5, -72); box(5, 1, 30, 2, 4, -100, -0.2);
+  const s = new THREE.Mesh(new THREE.SphereGeometry(0.5, 48, 32), glass); s.position.set(0, 0.5, 1); s.castShadow = s.receiveShadow = true; slabs.add(s);
+}
+scene.add(slabs);
+const f = new THREE.Vector3(0, 0, 0); let t = 0, n = 0, last = performance.now(), cpu = 0;
+window.setMood = async (m) => { const a = performance.now(); await world.setMood(m); Object.assign(p.params, world.grade); return `mood ${m}: ${Math.round(performance.now() - a)} ms`; };
+window.wake = (k) => world.wake(k);
+/** GPU ms of the scene pass with and without the canyon, and of the post passes. */
+window.cost = async () => {
+  const run = async () => { p.profile = true; const s = {}; for (let i = 0; i < 150; i++) { await new Promise(requestAnimationFrame); if (i > 40) for (const k in p.lastTimes) (s[k] ??= []).push(p.lastTimes[k]); } p.profile = false; const o = {}; for (const k in s) { s[k].sort((a, b) => a - b); o[k] = +s[k][s[k].length >> 1].toFixed(2); } return o; };
+  const a = await run(); world.root.visible = false; const b = await run(); world.root.visible = true;
+  return JSON.stringify({ size: [p.stats.width, p.stats.height], with: a, sceneWithout: b.scene, canyon: +(a.scene - b.scene).toFixed(2), calls: p.stats.calls, tris: p.stats.triangles });
+};
+window.info = () => JSON.stringify({ loadMs: Math.round(loadMs), calls: p.stats.calls, tris: p.stats.triangles, gpu: +p.stats.gpuMs.toFixed(2), updateMs: +cpu.toFixed(3), stats: world.stats, mem: p.renderer.info.memory });
+(function loop() {
+  const now = performance.now(), dt = Math.min(0.05, (now - last) / 1000); last = now; t += dt;
+  const c0 = performance.now(); world.update(dt, t, cam, f); cpu += (performance.now() - c0 - cpu) * 0.05;
+  p.render(scene, cam, dt); if (++n > 12) window.READY = true; requestAnimationFrame(loop);
+})();
+</script>

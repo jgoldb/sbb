@@ -1,0 +1,11 @@
+<!doctype html><meta charset="utf-8"><body style="margin:0;background:#000;overflow:hidden"><canvas id="c" style="width:100vw;height:100vh;display:block"></canvas><script type="module">
+// The sky through the game's own post chain: ?id &mood &yaw &pitch &fov
+import * as THREE from 'three';
+import { createPipeline } from '../src/render/pipeline.js';
+import { plainSky } from '../src/render/world/index.js';
+const q = new URLSearchParams(location.search), num = (k, d) => (q.has(k) ? +q.get(k) : d);
+const p = createPipeline(document.getElementById('c'), { quality: 'high' }); p.resize(innerWidth, innerHeight, 1);
+const s = new THREE.Scene(), cam = new THREE.PerspectiveCamera(num('fov', 55), innerWidth / innerHeight, 0.1, 40000); cam.rotation.set(num('pitch', 5) * Math.PI / 180, num('yaw', 0) * Math.PI / 180, 0, 'YXZ');
+const w = await plainSky(q.get('id') ?? 'estuary')(p.renderer, s, { quality: 'high', mood: num('mood', 0) }), f = new THREE.Vector3();
+let n = 0; (function loop() { w.update(1 / 60, n / 60, cam, f); p.render(s, cam, 1 / 60); if (++n > 20) window.READY = true; requestAnimationFrame(loop); })();
+</script>

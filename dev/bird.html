@@ -1,0 +1,82 @@
+<!doctype html><meta charset="utf8"><link rel="icon" href="data:,"><title>bird</title><body style="margin:0;background:#000;overflow:hidden"><pre id="log" style="position:fixed;left:8px;top:4px;color:#fff;font:12px monospace;margin:0;text-shadow:0 0 3px #000"></pre>
+<script type="module">
+// Test bench for the bird in the float. ?view=game|portrait|side|back|top|eye|low|spread  ?mode=idle|run|...  ?species=  ?sun=low|high  ?naked=1 (no glass)  ?q=high
+import * as T from 'three';
+import { createBirdBall } from '/src/render/bird/index.js';
+const P = new URLSearchParams(location.search), $ = (k, d) => P.get(k) ?? d;
+const renderer = new T.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
+renderer.setPixelRatio(1); renderer.setSize(innerWidth, innerHeight); renderer.shadowMap.enabled = true; renderer.shadowMap.type = T.PCFShadowMap; document.body.append(renderer.domElement);
+renderer.toneMapping = T.NoToneMapping;
+const scene = new T.Scene(), cam = new T.PerspectiveCamera(50, innerWidth / innerHeight, 0.05, 400);
+const low = $('sun', 'high') === 'low';
+const sunDir = new T.Vector3(low ? -0.75 : -0.55, low ? 0.24 : 0.80, low ? -0.35 : 0.42).normalize();
+const NOISE = `float h(vec3 p){p=fract(p*.1031);p+=dot(p,p.zyx+31.32);return fract((p.x+p.y)*p.z);}
+float n3(vec3 p){vec3 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(mix(h(i),h(i+vec3(1,0,0)),f.x),mix(h(i+vec3(0,1,0)),h(i+vec3(1,1,0)),f.x),f.y),mix(mix(h(i+vec3(0,0,1)),h(i+vec3(1,0,1)),f.x),mix(h(i+vec3(0,1,1)),h(i+vec3(1,1,1)),f.x),f.y),f.z);}
+float fbm(vec3 p){float a=.5,s=0.;for(int i=0;i<6;i++){s+=a*n3(p);p=p*2.03+7.1;a*=.5;}return s;}`;
+const skyMat = new T.ShaderMaterial({ side: T.BackSide, depthWrite: false, uniforms: { s: { value: sunDir }, low: { value: low ? 1 : 0 } }, vertexShader: 'varying vec3 d;void main(){d=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}', fragmentShader: `varying vec3 d;uniform vec3 s;uniform float low;${NOISE}
+void main(){vec3 v=normalize(d);float y=v.y;vec3 zen=mix(vec3(.10,.24,.62),vec3(.10,.17,.38),low),hor=mix(vec3(.62,.76,.95),vec3(1.0,.62,.36),low);
+vec3 c=mix(hor,zen,pow(max(y,0.),.45));float m=max(dot(v,s),0.);c+=mix(vec3(1.,.9,.7),vec3(1.4,.7,.3),low)*(pow(m,12.)*.35+pow(m,220.)*3.)+vec3(1.,.93,.8)*smoothstep(.99985,.9999,m)*0.;
+if(y>0.){vec3 q=v/(y+.12);float f=fbm(q*1.3+3.),e=smoothstep(.48,.78,f);float lit=smoothstep(.2,-.3,fbm(q*1.3+3.+s*.35)-f);c=mix(c,mix(vec3(.42,.47,.55),mix(vec3(1.5,1.45,1.4),vec3(1.7,1.0,.6),low),.35+.65*lit),e*.9*smoothstep(.0,.15,y));}
+// far hills and trees, out of focus
+float a=atan(v.x,v.z);float hill=.035+.05*fbm(vec3(a*3.,2.,0.))+.012*n3(vec3(a*22.,0.,1.));vec3 g=mix(vec3(.16,.22,.18),vec3(.20,.24,.10),n3(vec3(a*9.,y*40.,0.)));g=mix(g,hor*.8,.45);
+c=mix(c,g*(mix(1.,.55,low)),smoothstep(.012,-.012,y-hill));if(y<-.0)c=mix(c,mix(vec3(.20,.17,.12),vec3(.23,.21,.17),n3(v*30.))*.9,smoothstep(0.,-.06,y));
+gl_FragColor=vec4(c,1.);}` });
+const dome = new T.Mesh(new T.SphereGeometry(200, 48, 32), skyMat); scene.add(dome);
+const pm = new T.PMREMGenerator(renderer), envScene = new T.Scene(); envScene.add(dome.clone()); scene.environment = pm.fromScene(envScene, 0, 0.1, 500).texture; scene.environmentIntensity = 1;
+const sun = new T.DirectionalLight(low ? 0xffb070 : 0xfff1dc, low ? 5 : 5.2); sun.position.copy(sunDir).multiplyScalar(10); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); Object.assign(sun.shadow.camera, { left: -2.5, right: 2.5, top: 2.5, bottom: -2.5, near: 1, far: 25 }); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.006; sun.shadow.radius = 2; scene.add(sun);
+// ground: worn flagstones
+const gm = new T.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9 });
+gm.onBeforeCompile = (sh) => { sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 wp;').replace('#include <begin_vertex>', 'vec3 transformed=position; wp=(modelMatrix*vec4(position,1.)).xyz;');
+  sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 wp;uniform float gScroll;${NOISE} float gh(vec3 p){vec2 q=p.xz*vec2(.8,.8);q.x+=.5*mod(floor(q.y),2.);vec2 f=abs(fract(q)-.5);float j=smoothstep(.485,.455,max(f.x,f.y)+.012*n3(p*14.));return j*.6+fbm(p*6.)*.35+fbm(p*40.)*.10;}`)
+   .replace('#include <color_fragment>', 'vec3 gp=vec3(wp.x,0.,wp.z+gScroll);float hh=gh(gp);float t=fbm(gp*2.2);vec2 id=floor(vec2(gp.x*.8+.5*mod(floor(gp.z*.8),2.),gp.z*.8));diffuseColor.rgb=mix(vec3(.30,.27,.22),vec3(.46,.42,.35),t+.25*(h(vec3(id,1.))-.5))*(.55+.5*smoothstep(.0,.6,hh))*(.8+.4*fbm(gp*50.));')
+   .replace('#include <normal_fragment_maps>', '{float e=.004;float a=gh(gp+vec3(e,0,0))-hh,b=gh(gp+vec3(0,0,e))-hh;vec3 nn=normalize(vec3(-a*.05/e,1.,-b*.05/e));normal=normalize((viewMatrix*vec4(nn,0.)).xyz);}');
+  sh.uniforms.gScroll = gScroll; };
+const gScroll = { value: 0 }; const ground = new T.Mesh(new T.PlaneGeometry($('edge') ? 1.3 : 60, 60).rotateX(-Math.PI / 2), gm); ground.position.y = -0.5; ground.receiveShadow = true; if ($('edge')) ground.rotation.z = -0.12, ground.position.x = 0.12, ground.position.y = -0.515; scene.add(ground);
+if ($('fog')) scene.fog = new T.FogExp2(0xbfd0e0, 0.02);
+
+const t0 = performance.now(); const bb = createBirdBall({ renderer, quality: $('q', 'high'), species: $('species', 'kingfisher') }); const built = performance.now() - t0; scene.add(bb.root); window.bb = bb;
+if ($('naked')) { bb.glass.visible = false; bb.decal.visible = false; }
+
+// HDR target -> filmic print
+const rt = new T.WebGLRenderTarget(innerWidth, innerHeight, { type: T.HalfFloatType, samples: +$('aa', 4) });
+const print = new T.Mesh(new T.PlaneGeometry(2, 2), new T.ShaderMaterial({ depthTest: false, uniforms: { t: { value: rt.texture }, e: { value: +$('ev', 0.62) } }, vertexShader: 'varying vec2 u;void main(){u=uv;gl_Position=vec4(position.xy,0.,1.);}', fragmentShader: `varying vec2 u;uniform sampler2D t;uniform float e;
+vec3 f(vec3 x){return clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0.,1.);} void main(){vec3 c=texture2D(t,u).rgb*e;c=f(c*.9);c=mix(12.92*c,1.055*pow(max(c,0.),vec3(1./2.4))-.055,step(.0031308,c));gl_FragColor=vec4(c,1.);}` })); const ps = new T.Scene(); ps.add(print); const pc = new T.Camera();
+
+const st = { q: new T.Quaternion(), vel: new T.Vector3(), up: new T.Vector3(0, 1, 0), grounded: true, air: 0, speed: 0, mode: 'idle', facing: null };
+st.q.setFromEuler(new T.Euler(+$('rx', 0.5), +$('ry', 0.9), +$('rz', 0.35)));
+const views = { game: [[0, 2.0, 4.6], [0, 0.35, 0], 50], portrait: [[1.05, 0.05, -0.85], [0.02, -0.17, -0.05], 32], portraitL: [[-1.05, 0.05, -0.85], [-0.02, -0.17, -0.05], 32], side: [[1.6, 0.0, 0], [0, -0.23, -0.04], 24], sideL: [[-1.6, 0.0, 0], [0, -0.23, -0.04], 24], ball: [[1.9, 0.5, -0.6], [0, -0.02, 0], 36], rear: [[0.35, 0.5, 1.3], [0, -0.24, 0], 26], back: [[0.25, 0.75, 1.5], [0, -0.12, 0], 36], near: [[0.5, 1.0, 2.2], [0, -0.05, 0], 36], top: [[0, 2, 0.4], [0, -0.1, 0], 36], eye: [[0.42, 0.02, -0.32], [0.02, -0.09, -0.13], 28], feet: [[0.5, -0.36, -0.42], [0, -0.42, 0], 30], front: [[0.1, 0.05, -1.5], [0, -0.1, 0], 34], wing: [[0.75, 0.10, 0.12], [0.03, -0.26, 0.05], 30], low: [[0.5, -0.3, 1.6], [0, -0.1, 0], 40], fly: [[1.1, 0.35, -1.5], [0, 0.02, 0], 36], flyside: [[1.9, 0.2, 0], [0, 0, 0], 36], flytop: [[0.4, 1.7, 0.9], [0, 0, 0], 36], pface: [[0.62, 0.02, -0.62], [0.01, -0.13, -0.10], 24], tail: [[0.35, -0.05, 0.62], [0, -0.38, 0.17], 24], seam: [[0.12, 0.35, 0.75], [0, -0.22, 0.05], 22], face: [[0.75, -0.02, -0.12], [0, -0.09, -0.13], 24] };
+window.view = (n) => { const [p, l, f] = typeof n === 'string' ? views[n] : n; cam.position.fromArray(p); cam.fov = f; cam.updateProjectionMatrix(); cam.lookAt(new T.Vector3().fromArray(l)); };
+let mode = $('mode', 'idle'), dirAng = 0; const dq = new T.Quaternion(), ax = new T.Vector3();
+let simT = 0, modeT = 0;
+window.setMode = (m) => { mode = m; modeT = 0; };
+window.speed = +$('speed', 3);
+function drive(dt) { // fakes the simulation for each test state
+  simT += dt; modeT += dt; st.grounded = true; st.mode = 'play'; let sp = 0;
+  if (mode === 'idle') st.mode = 'idle';
+  else if (mode === 'run') sp = window.speed;
+  else if (mode === 'turn') { sp = 9; dirAng = Math.sin(simT * 1.6) * 1.2; }
+  else if (mode === 'air') { sp = 4; const c = simT % 1.6; st.grounded = c < 0.8; st.air = Math.max(0, c - 0.8); }
+  else if (mode === 'fall') { st.grounded = false; st.air = modeT; st.mode = 'fall'; sp = 1; }
+  else if (mode === 'goal') st.mode = 'goal';
+  else if (mode === 'fly') { st.mode = 'fly'; st.grounded = false; }
+  st.vel.set(-Math.sin(dirAng) * sp, 0, -Math.cos(dirAng) * sp); st.speed = sp;
+  if (sp && st.grounded) { ax.set(-Math.cos(dirAng), 0, Math.sin(dirAng)); dq.setFromAxisAngle(ax, sp * dt / 0.5); st.q.premultiply(dq).normalize(); gScroll.value -= sp * dt; }
+}
+window.sim = (sec) => { const n = Math.round(sec * 120); for (let i = 0; i < n; i++) { drive(1 / 120); bb.update(1 / 120, st); } draw(); };
+window.st = st; window.THREE_R = renderer; window.scene = scene; window.sunLight = sun;
+function draw() { renderer.setRenderTarget(rt); renderer.render(scene, cam); renderer.setRenderTarget(null); renderer.render(ps, pc); }
+view($('view', 'game'));
+// ---- cost: bird+ball against the same frame without it
+window.cost = async (W = 2560, H = 1440, n = 60) => {
+  const gl = renderer.getContext(), ext = gl.getExtension('EXT_disjoint_timer_query_webgl2'); rt.setSize(W, H); cam.aspect = W / H; cam.updateProjectionMatrix(); const res = {};
+  const px = new Uint8Array(4);
+  const run = async (label, vis) => { bb.root.visible = vis; const qs = []; const c0 = performance.now(); for (let i = 0; i < n; i++) { bb.update(1 / 120, st); const q = gl.createQuery(); gl.beginQuery(ext.TIME_ELAPSED_EXT, q); renderer.setRenderTarget(rt); renderer.info.reset(); renderer.render(scene, cam); gl.endQuery(ext.TIME_ELAPSED_EXT); qs.push(q); if (i % 8 === 7) await new Promise(requestAnimationFrame); }
+    res[label + '_cpu'] = (performance.now() - c0) / n; res[label + '_calls'] = renderer.info.render.calls; res[label + '_tris'] = renderer.info.render.triangles; for (let k = 0; k < 200 && !gl.getQueryParameter(qs[n - 1], gl.QUERY_RESULT_AVAILABLE); k++) await new Promise((r) => setTimeout(r, 10));
+    const ms = qs.map((q) => gl.getQueryParameter(q, gl.QUERY_RESULT) / 1e6).sort((a, b) => a - b); res[label] = ms[n >> 1]; };
+  if (!ext) return 'no timer'; renderer.info.autoReset = false; await run('warm', true); await run('with', true); await run('without', false); await run('with2', true); await run('without2', false); bb.root.visible = true; renderer.info.autoReset = true;
+  const u0 = performance.now(); for (let i = 0; i < 2000; i++) bb.update(1 / 120, st); res.update_ms = (performance.now() - u0) / 2000; res.gpu_bird_ms = Math.min(res.with, res.with2) - Math.min(res.without, res.without2); rt.setSize(innerWidth, innerHeight); cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix(); return res; };
+if ($('live')) { let last = performance.now(); (function loop(n) { requestAnimationFrame(loop); const dt = Math.min(0.05, (n - last) / 1000); last = n; drive(dt); bb.update(dt, st); draw(); })(last); }
+else { sim(+$('t', 1.2)); }
+document.getElementById('log').textContent = $('quiet') ? '' : `build ${built.toFixed(0)} ms  coat ${bb.bird.children[1].geometry.instanceCount}  wings ${bb.bird.children[2].geometry.instanceCount}`;
+window.READY = true;
+</script>

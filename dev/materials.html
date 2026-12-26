@@ -1,0 +1,88 @@
+<!doctype html><meta charset="utf-8"><title>materials</title>
+<style>html,body{margin:0;background:#000;overflow:hidden}canvas{display:block}#t{position:fixed;left:10px;top:8px;font:13px sans-serif;color:#fff;text-shadow:0 0 3px #000}</style><div id="t"></div>
+<script type="module">
+// ?m=limestone&q=high  view('game'|'close'|'far'|'side'|'low'|'ball'|'post'|'flat')  show('slate')  sun('dawn'|'noon'|'gold')  cost()
+import * as THREE from 'three';
+import { createMaterials, MATERIAL_NAMES } from '/src/render/materials/index.js';
+import { arcUVs } from '/src/render/materials/uv.js';
+import { box, track, dome, post, pipe } from '/src/sim/shapes.js';
+const P = new URLSearchParams(location.search), $ = (k, d) => P.get(k) ?? d;
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setSize(innerWidth, innerHeight); renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
+renderer.toneMapping = THREE.AgXToneMapping; renderer.toneMappingExposure = 1; document.body.appendChild(renderer.domElement);
+const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.05, 400);
+const SUNS = { dawn: { dir: [-0.75, 0.24, -0.5], c: [1, 0.72, 0.46], i: 5.5, zen: [0.10, 0.17, 0.30], hor: [0.62, 0.5, 0.42], e: 1.15 }, noon: { dir: [-0.5, 0.8, 0.35], c: [1, 0.95, 0.88], i: 5, zen: [0.13, 0.24, 0.46], hor: [0.55, 0.62, 0.68], e: 0.9 }, gold: { dir: [0.8, 0.3, 0.3], c: [1, 0.62, 0.32], i: 6, zen: [0.09, 0.15, 0.28], hor: [0.75, 0.5, 0.33], e: 1.1 }, dull: { dir: [-0.4, 0.7, -0.3], c: [0.85, 0.92, 1], i: 0.8, zen: [0.4, 0.45, 0.5], hor: [0.5, 0.53, 0.56], e: 1.1 } };
+const light = new THREE.DirectionalLight(); light.castShadow = true; light.shadow.mapSize.set(4096, 4096); Object.assign(light.shadow.camera, { left: -16, right: 16, top: 16, bottom: -16, near: 1, far: 90 }); light.shadow.normalBias = 0.02; light.shadow.radius = 2; scene.add(light, light.target);
+const sky = new THREE.Mesh(new THREE.SphereGeometry(200, 48, 32), new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, uniforms: { d: { value: new THREE.Vector3() }, z: { value: new THREE.Vector3() }, h: { value: new THREE.Vector3() }, c: { value: new THREE.Vector3() }, k: { value: 1 } },
+  vertexShader: 'varying vec3 v; void main(){ v = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: `varying vec3 v; uniform vec3 d, z, h, c; uniform float k; void main(){ vec3 n = normalize(v); float s = max(dot(n, d), 0.0), u = max(n.y, 0.0);
+    vec3 col = mix(h, z, pow(u, 0.45)); col = mix(col, h * vec3(0.36, 0.34, 0.32), smoothstep(0.02, -0.12, n.y));
+    float a = atan(n.z, n.x), hill = 0.05 + 0.05 * sin(a * 3.0 + 1.0) + 0.03 * sin(a * 7.0) + 0.012 * sin(a * 23.0);
+    float cl = sin(n.x * 5.0 + sin(n.z * 7.0) * 1.7) * sin(n.z * 6.0 + n.y * 14.0) + 0.5 * sin(n.x * 17.0 + n.y * 40.0 + sin(n.z * 13.0)); col *= 1.0 + 0.35 * smoothstep(-0.2, 1.0, cl) * smoothstep(0.08, 0.3, n.y);
+    col = mix(col, h * vec3(0.13, 0.14, 0.16), smoothstep(0.004, -0.004, n.y - hill) * smoothstep(-0.05, 0.0, n.y));
+    col += c * (pow(s, 6.0) * 0.35 + pow(s, 60.0) * 1.2 + pow(s, 900.0) * 14.0); gl_FragColor = vec4(col * k, 1.0); 
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+  }` })); scene.add(sky);
+const pmrem = new THREE.PMREMGenerator(renderer); let env = null;
+window.sun = (n) => { const s = SUNS[n]; const d = new THREE.Vector3(...s.dir).normalize(); light.position.copy(d).multiplyScalar(40); light.color.setRGB(...s.c); light.intensity = s.i; const u = sky.material.uniforms; u.d.value.copy(d); u.z.value.set(...s.zen); u.h.value.set(...s.hor); u.c.value.set(...s.c); u.k.value = 1; env?.dispose(); const es = new THREE.Scene(); es.add(sky); env = pmrem.fromScene(es, 0, 0.1, 500); scene.add(sky); scene.environment = env.texture; scene.environmentIntensity = s.e; draw(); };
+const M = createMaterials(renderer, { quality: $('q', 'high') }); window.M = M; window.T = THREE; window.CAM = cam; window.scene = scene; window.renderer = renderer;
+const geo = (m) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(m.pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(m.nor, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(m.uv, 2)); g.setIndex(m.idx); return g; };
+// A slab whose arrises carry the edge attribute: a small bevel, to check the wear hook.
+function bevelBox(w, h, d, r) {
+  const g = new THREE.BoxGeometry(w, h, d, 24, 8, 24), p = g.attributes.position, n = g.attributes.normal, e = new Float32Array(p.count), H = [w / 2, h / 2, d / 2];
+  const v = new THREE.Vector3(), q = new THREE.Vector3(); const uv = g.attributes.uv;
+  for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i); for (let k = 0; k < 3; k++) { const a = v.getComponent(k), seg = [w / 24, h / 8, d / 24][k]; if (Math.abs(Math.abs(a) - (H[k] - seg)) < 1e-4) v.setComponent(k, Math.sign(a) * (H[k] - r)); } q.copy(v); for (let k = 0; k < 3; k++) q.setComponent(k, Math.max(-(H[k] - r), Math.min(H[k] - r, v.getComponent(k)))); const o = v.clone().sub(q); if (o.length() > 1e-5) { o.normalize(); v.copy(q).addScaledVector(o, r); n.setXYZ(i, o.x, o.y, o.z); } const a = [0, 1, 2].filter((k) => H[k] - Math.abs(v.getComponent(k)) < r * 1.01).length; e[i] = a > 1 ? 1 : 0; p.setXYZ(i, v.x, v.y, v.z); uv.setXY(i, 0, 0); }
+  g.setAttribute('edge', new THREE.BufferAttribute(e, 1)); return g;
+}
+const G = new THREE.Group(); scene.add(G); let meshes = [];
+const add = (g, x = 0, y = 0, z = 0) => { const m = new THREE.Mesh(g); m.position.set(x, y, z); m.castShadow = m.receiveShadow = true; G.add(m); meshes.push(m); return m; };
+add(geo(box({ size: [8, 1, 10] })), 0, 0, 0);
+add(geo(track({ points: [[0, 0, -5], [0, 0, -10], [6, 1, -18], [16, 1, -20]], width: 4, walls: 0.4 })));
+add(geo(dome({ r: 0.7 })), -2.4, 0.7, -1.5); add(geo(post({ r: 0.35, h: 1.4 })), 2.7, 0, -2.6); add(bevelBox(1.2, 0.8, 1.2, 0.03), -2.3, 0.4, 1.2);
+const pm = pipe({ points: [[-9, -1, 4], [-9, -1, -10]], radius: 3 }); pm.uv = arcUVs(pm); add(geo(pm));
+const rope = new THREE.TubeGeometry(new THREE.CatmullRomCurve3([[-3.9, 0.1, -4.2], [-1.5, 0.12, -3.6], [0.2, 0.1, -4.1], [3.6, 0.1, -3.7]].map((a) => new THREE.Vector3(...a))), 160, 0.0573, 16); { const u = rope.attributes.uv; for (let i = 0; i < u.count; i++) u.setXY(i, u.getX(i) * 7.6, u.getY(i) * 0.36); } const rm = new THREE.Mesh(rope); rm.castShadow = rm.receiveShadow = true; scene.add(rm); M.get('rope'); rm.material = M.get('rope');
+const ball = new THREE.Mesh(new THREE.SphereGeometry(0.5, 64, 48), new THREE.MeshStandardMaterial({ color: 0x8f9490, roughness: 0.25 })); ball.position.set(0.6, 0.5, 1); ball.castShadow = ball.receiveShadow = true; scene.add(ball);
+const VIEWS = { game: [[0.6, 2.6, 5.6], [0.6, 0.6, 0]], close: [[0.3, 1.05, 3.1], [-0.1, 0, 1.9]], macro: [[0.2, 0.5, 2.6], [0, 0, 2.2]], far: [[-10, 9, 18], [2, -1, -6]], side: [[6.2, 1.2, 8.6], [2.6, -0.5, 3.6]], low: [[0.4, 0.55, 5.2], [0.4, 0.25, 0]], ball: [[-2.2, 1.5, 0.35], [-2.4, 0.75, -1.5]], rope: [[-0.4, 0.55, -3.1], [-0.6, 0.08, -3.9]], post: [[2.4, 1.3, -0.7], [2.7, 0.7, -2.6]], block: [[-1.1, 1.3, 2.9], [-2.3, 0.45, 1.2]], track: [[0.5, 2.6, -2], [2.5, 0.2, -12]], pipe: [[-9, 1.8, 5.5], [-9, -0.9, -3]], flat: [[0, 5, 0.01], [0, 0, 0]] };
+let flatQuad = null;
+window.draw = () => { renderer.render(scene, cam); };
+window.view = (n) => { const [a, b] = VIEWS[n]; cam.position.set(...a); cam.lookAt(...b); cam.updateMatrixWorld(); draw(); };
+window.show = async (n, opts) => { const m = M.get(n, opts); for (const q of meshes) q.material = m; t.textContent = n; await M.ready; draw(); await new Promise((r) => setTimeout(r, 30)); draw(); return n; };
+// Raw maps side by side: albedo, normal, roughness, AO.
+window.maps = (n) => { const s = M.sets.get(n), sc = new THREE.Scene(), c = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1); const m = new THREE.ShaderMaterial({ uniforms: { a: { value: s.A.texture }, b: { value: s.B.texture } }, vertexShader: 'varying vec2 u; void main(){ u = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }', fragmentShader: 'varying vec2 u; uniform sampler2D a, b; void main(){ vec2 q = u * vec2(4.0, 2.25); vec2 f = fract(vec2(q.x, q.y / 1.0)); int k = int(q.x); vec4 A = texture2D(a, f), B = texture2D(b, f); vec3 c = k == 0 ? pow(A.rgb, vec3(0.4545)) : k == 1 ? vec3(B.xy, 1.0) : k == 2 ? vec3(q.y < 1.0 ? B.z : B.w) : vec3(A.a); gl_FragColor = vec4(c, 1.0); }' }); sc.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), m)); renderer.toneMapping = 0; renderer.render(sc, c); renderer.toneMapping = THREE.AgXToneMapping; };
+// GPU time of the main pass. Timer query if the browser has it, else gl.finish.
+window.cost = async (n = 40) => {
+  const gl = renderer.getContext(), ext = gl.getExtension('EXT_disjoint_timer_query_webgl2'), out = []; renderer.shadowMap.autoUpdate = false;
+  const px = new Uint8Array(4), one = async () => { if (!ext) { const a = performance.now(); draw(); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); return performance.now() - a; } const q = gl.createQuery(); gl.beginQuery(ext.TIME_ELAPSED_EXT, q); draw(); gl.endQuery(ext.TIME_ELAPSED_EXT); gl.flush(); for (;;) { await new Promise((r) => setTimeout(r, 4)); if (gl.getQueryParameter(q, gl.QUERY_RESULT_AVAILABLE)) break; } const v = gl.getQueryParameter(q, gl.QUERY_RESULT) / 1e6; gl.deleteQuery(q); return v; };
+  for (let i = 0; i < n; i++) out.push(await one()); renderer.shadowMap.autoUpdate = true; out.sort((a, b) => a - b); return `${ext ? 'timer' : 'finish'} min ${out[0].toFixed(2)} median ${out[n >> 1].toFixed(2)} ms`;
+};
+// Fills the view with one flat slab at game distance: the worst case for shading cost.
+window.fill = () => { G.visible = true; for (const m of meshes.slice(1)) m.visible = false; ball.visible = sky.visible = false; meshes[0].scale.set(6, 1, 6); cam.position.set(0, 2.2, 3); cam.lookAt(0, 0, -0.6); draw(); };
+window.plain = () => { const m = new THREE.MeshStandardMaterial({ color: 0x888888 }); for (const q of meshes) q.material = m; draw(); return 'plain'; };
+window.gpu = () => { const gl = renderer.getContext(), e = gl.getExtension('WEBGL_debug_renderer_info'); return e && gl.getParameter(e.UNMASKED_RENDERER_WEBGL); };
+window.NAMES = MATERIAL_NAMES;
+sun($('sun', 'dawn')); await show($('m', 'limestone')); view($('v', 'game')); window.READY = true;
+</script>
+<script type="module">
+// robust(): unit boxes scaled by the mesh and by instancing, no UVs, back faces, vertex colour. Nothing may stretch or go black.
+import * as THREE from 'three';
+window.robust = async (n) => {
+  scene.traverse((o) => { if (o.isMesh && o.geometry.type !== 'SphereGeometry') o.visible = false; });
+  const m = M.get(n); await M.ready; const add = (g, x, s, mm = m) => { const q = new THREE.Mesh(g, mm); q.position.set(x, 0.6, 0); q.scale.set(...s); q.castShadow = q.receiveShadow = true; scene.add(q); return q; };
+  add(new THREE.BoxGeometry(1, 1, 1), -3.4, [2, 1.2, 1]); const nu = new THREE.SphereGeometry(0.6, 48, 32); nu.deleteAttribute('uv'); add(nu, -1.4, [1, 1, 1]);
+  const im = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), m, 12), q = new THREE.Matrix4(); for (let i = 0; i < 12; i++) im.setMatrixAt(i, q.compose(new THREE.Vector3(0.2 + (i % 4) * 0.75, 0.3 + (i >> 2) * 0.62, -0.3), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, i, 0)), new THREE.Vector3(0.6, 0.35, 0.5))); im.castShadow = im.receiveShadow = true; scene.add(im);
+  add(new THREE.PlaneGeometry(1.4, 1.4), 4.2, [1, 1, 1], M.get(n, { side: THREE.DoubleSide })).rotation.y = Math.PI + 0.4; add(new THREE.CylinderGeometry(0.3, 0.3, 2), 3.2, [1, 1, 1], M.get(n, { variant: 'along' }));
+  const c = window.CAM; c.position.set(0.3, 1.6, 5.2); c.lookAt(0.3, 0.6, 0); await M.ready; draw(); await new Promise((r) => setTimeout(r, 100)); draw(); return 'robust ' + n; };
+</script>
+<script type="module">
+// bakeCost(): GPU milliseconds of each bake (compiled beforehand), then wall time to have everything ready.
+import { createMaterials } from '/src/render/materials/index.js';
+import * as stone from '/src/render/materials/recipes-stone.js'; import * as other from '/src/render/materials/recipes-other.js';
+window.bakeCost = async () => {
+  const gl = renderer.getContext(), px = new Uint8Array(4), sync = () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px), R = { ...stone, ...other }, out = {};
+  let slow = 0;
+  for (const n of NAMES) { const s = M.baker.allocate(2048 * R[n].size, 8), p = M.baker.programs(R[n]); const c = performance.now(); await M.baker.compile(p); const cc = performance.now() - c; slow += cc; M.baker.run(p, s); sync(); const ts = []; for (let i = 0; i < 4; i++) { const t = performance.now(); M.baker.run(p, s); sync(); ts.push(performance.now() - t); } out[n] = `${Math.min(...ts).toFixed(1)} (compile ${cc.toFixed(0)})`; p.dispose(); s.dispose(); }
+  M.baker.trim(); return JSON.stringify(out) + ` compile sum ${slow.toFixed(0)}`;
+};
+window.wall = async (names = NAMES) => { const M2 = createMaterials(renderer, { quality: 'high' }); let worst = 0, last = performance.now(), on = true; (function f() { const t = performance.now(); worst = Math.max(worst, t - last); last = t; if (on) setTimeout(f, 0); })(); const t = performance.now(); await M2.warm(names); const w = performance.now() - t; on = false; const mb = M2.bytes / 1e6; M2.dispose(); return `${names.length} sets ready in ${w.toFixed(0)} ms, longest stall ${worst.toFixed(0)} ms, ${mb.toFixed(0)} MB`; };
+</script>

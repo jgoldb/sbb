@@ -1,0 +1,12 @@
+<!doctype html><meta charset="utf-8"><title>world</title><body style="margin:0;background:#000;overflow:hidden"><script type="module">
+// Any world through the dispatcher: ?id=estuary|canyon|storm &mood &yaw &pitch &quality &plain=1
+import * as THREE from 'three';
+import { createWorld, plainSky } from '../src/render/world/index.js';
+const q = new URLSearchParams(location.search), num = (k, d) => (q.has(k) ? +q.get(k) : d), id = q.get('id') ?? 'estuary';
+const r = new THREE.WebGLRenderer({ antialias: true }); r.setSize(innerWidth, innerHeight); document.body.append(r.domElement); r.toneMapping = THREE.ACESFilmicToneMapping; r.shadowMap.enabled = true;
+const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(num('fov', 55), innerWidth / innerHeight, 0.1, 40000), o = { quality: q.get('quality') ?? 'high', mood: num('mood', 0) };
+const w = q.has('plain') ? await plainSky(id)(r, scene, o) : await createWorld(r, scene, id, o), focus = new THREE.Vector3();
+window.frame = (t = 0) => { w.update(1 / 60, t, cam, focus); r.render(scene, cam); };
+window.look = (yaw, pitch, fov = cam.fov) => { cam.rotation.set(pitch * Math.PI / 180, yaw * Math.PI / 180, 0, 'YXZ'); cam.fov = fov; cam.updateProjectionMatrix(); frame(); };
+Object.assign(window, { world: w, scene, cam, renderer: r, THREE }); look(num('yaw', 0), num('pitch', 5)); window.READY = true;
+</script>
