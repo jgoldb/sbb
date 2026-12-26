@@ -924,7 +924,7 @@ const half = (w, h, extra) => new THREE.WebGLRenderTarget(w, h, { type: THREE.Ha
 const SUN_E = [20, 19.2, 18.2], MOON_E = [0.72e-5, 0.86e-5, 1.0e-5].map((v) => v * 12);
 
 /**
- * Bakes a sky. opts: quality, size (cube face override), budgetMs (GPU time per slice, default 10), onProgress(0..1).
+ * Bakes a sky. opts: quality, size (cube face override), budgetMs (GPU time per slice, default 22), onProgress(0..1).
  * Calls are queued per renderer, so overlapping bakes are safe.
  */
 export async function bakeSky(renderer, params, opts = {}) {
@@ -1001,6 +1001,10 @@ async function bake(renderer, S, P, { quality = 'high', size, budgetMs = 22, pro
   cube.texture.mipmapsAutoUpdate = false; cube.scissorTest = true;
   sky.uMode.value = 0; sky.uExposure.value = exposure; sky.uNight.value = P.night * 0.09;
   const N = Q.cube, tile = N / 8, total = 6 * 64 * Q.spp; let done = 0, batch = 1;
+  // How long the GPU takes to answer when it has nothing to do. A busy browser or a hidden tab makes that long. Taken for work it would shrink the
+  // slices to one tile each and pay the wait 1500 times over, so it is timed by itself, again whenever a slice seems slow, and left out.
+  const answer = async () => { const t = performance.now(); await gpuDone(renderer); return performance.now() - t; };
+  await gpuDone(renderer); let lag = await answer();
   let started = performance.now(), queued = 0;
   for (let f = 0; f < 6; f++) for (let ty = 0; ty < 8; ty++) for (let tx = 0; tx < 8; tx++) for (let s = 0; s < Q.spp; s++) {
     // set everything again after each pause: another caller may have drawn in between
@@ -1010,7 +1014,10 @@ async function bake(renderer, S, P, { quality = 'high', size, budgetMs = 22, pro
     painter.draw(mats.sky, cube, f); done++;
     if (++queued >= batch) {
       await gpuDone(renderer); const ms = performance.now() - started; gpuMs += ms; slices++; worst = Math.max(worst, ms);
-      batch = Math.max(1, Math.min(64, Math.round(batch * Math.min(2, Math.max(0.4, budgetMs / Math.max(ms, 1))))));
+      lag = Math.min(lag, ms);
+      const aim = () => Math.max(budgetMs, Math.min(lag, 100)); // where every answer takes long, ask less often
+      if (ms - lag > aim()) lag = Math.min(ms, await answer());
+      batch = Math.max(1, Math.min(64, Math.round(batch * Math.min(2, Math.max(0.4, aim() / Math.max(ms - lag, 1))))));
       onProgress?.(done / total * 0.95); await sleep(0); started = performance.now(); queued = 0;
     }
   }
